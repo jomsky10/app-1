@@ -21,15 +21,19 @@ jobs:
       group: app-1-${{ github.event_name == 'workflow_dispatch' && 'release' || github.ref }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Build image
         run: docker build --build-arg REVISION="$GITHUB_SHA" --tag "$IMAGE:sha-$GITHUB_SHA" .
       - name: Smoke test image
         run: |
           set -euo pipefail
           docker run -d --name app-smoke -p 127.0.0.1:8080:80 "$IMAGE:sha-$GITHUB_SHA"
-          trap 'docker rm -f app-smoke' EXIT
-          curl --fail --silent --show-error --retry 10 --retry-connrefused http://127.0.0.1:8080/ -o /tmp/app-index
+          cleanup() {
+            docker logs app-smoke
+            docker rm -f app-smoke
+          }
+          trap cleanup EXIT
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 --connect-timeout 2 --max-time 5 --retry-max-time 30 http://127.0.0.1:8080/ -o /tmp/app-index
           grep -F "Release $(cat VERSION)" /tmp/app-index
           grep -F "$GITHUB_SHA" /tmp/app-index
           curl --fail --silent --show-error http://127.0.0.1:8080/version.txt -o /tmp/app-version
