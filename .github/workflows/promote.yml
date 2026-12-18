@@ -23,16 +23,86 @@ jobs:
     env:
       IMAGE: ghcr.io/jomsky10/app-1
       DIGEST: ${{ inputs.digest }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Promote exact manifest
+      - name: Verify staging candidate and capture release metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           staging=$(docker buildx imagetools inspect "$IMAGE:staging" --format '{{json .Manifest}}' | jq -r .digest)
           test "$staging" = "$DIGEST"
+          docker pull "$IMAGE@$DIGEST"
+          container=$(docker create "$IMAGE@$DIGEST")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/usr/share/nginx/html/version.txt" "$RUNNER_TEMP/expected-version"
+          version=$(sed -n 's/^version=//p' "$RUNNER_TEMP/expected-version")
+          revision=$(sed -n 's/^revision=//p' "$RUNNER_TEMP/expected-version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$revision" =~ ^[a-f0-9]{40}$ ]]
+          printf 'version=%s\nrevision=%s\n' "$version" "$revision" | cmp - "$RUNNER_TEMP/expected-version"
+          commit_digest=$(docker buildx imagetools inspect "$IMAGE:sha-$revision" --format '{{json .Manifest}}' | jq -r .digest)
+          test "$commit_digest" = "$DIGEST"
+          status=$(curl --silent --proto '=https' --connect-timeout 3 --max-time 10 \
+            --header 'Cache-Control: no-cache, no-store' \
+            --output "$RUNNER_TEMP/staging-version" --write-out '%{http_code}' \
+            "https://staging-demo.jomar.dev/version.txt?verify=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
+          test "$status" = 200
+          cmp "$RUNNER_TEMP/expected-version" "$RUNNER_TEMP/staging-version"
+          printf 'Verified staging candidate `%s@%s`: version %s, revision `%s`.\n' "$IMAGE" "$DIGEST" "$version" "$revision" >> "$GITHUB_STEP_SUMMARY"
+      - name: Promote exact manifest
+        run: |
+          set -euo pipefail
+          staging=$(docker buildx imagetools inspect "$IMAGE:staging" --format '{{json .Manifest}}' | jq -r .digest)
+          test "$staging" = "$DIGEST"
           docker buildx imagetools create --prefer-index=false --tag "$IMAGE:production" "$IMAGE@$DIGEST"
           production=$(docker buildx imagetools inspect "$IMAGE:production" --format '{{json .Manifest}}' | jq -r .digest)
           test "$production" = "$DIGEST"
           printf 'Promoted `%s@%s` to production.\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+      - name: Trigger ServerOS production deployment
+        env:
+          DEPLOY_HOOK: ${{ secrets.PRODUCTION_DEPLOY_HOOK }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEPLOY_HOOK" =~ ^https://deploy\.jomar\.dev/api/hooks/deploy/dh_[A-Za-z0-9]{40}$ ]]; then
+            echo '::error::Production deploy hook is missing or invalid.'
+            exit 1
+          fi
+          response=$(mktemp)
+          trap 'rm -f "$response"' EXIT
+          if ! status=$(curl --silent --proto '=https' --request POST \
+            --header 'Accept: application/json' --connect-timeout 10 --max-time 30 \
+            --output "$response" --write-out '%{http_code}' --url "$DEPLOY_HOOK"); then
+            echo '::error::ServerOS hook request failed; deployment state may be unknown.'
+            exit 1
+          fi
+          if [[ "$status" != 202 ]]; then
+            echo "::error::ServerOS hook returned HTTP $status (expected 202)."
+            exit 1
+          fi
+          if ! jq -e '.deployed == true and .app == "release-demo-prod" and (.jobId | type == "string" and length > 0) and (.waiting | type == "boolean")' "$response" >/dev/null 2>&1; then
+            echo '::error::ServerOS did not confirm a trackable production deployment.'
+            exit 1
+          fi
+          echo 'ServerOS accepted the production deployment.'
+      - name: Verify deployed production release
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          for attempt in {1..30}; do
+            status=$(curl --silent --proto '=https' --connect-timeout 3 --max-time 5 \
+              --header 'Cache-Control: no-cache, no-store' \
+              --output "$RUNNER_TEMP/production-version" --write-out '%{http_code}' \
+              "https://novuscloud.cv/version.txt?verify=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${attempt}") || status=000
+            if [[ "$status" == 200 ]] && cmp -s "$RUNNER_TEMP/expected-version" "$RUNNER_TEMP/production-version"; then
+              production=$(docker buildx imagetools inspect "$IMAGE:production" --format '{{json .Manifest}}' | jq -r .digest)
+              test "$production" = "$DIGEST"
+              printf 'Verified public production release for `%s@%s`:\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+              cat "$RUNNER_TEMP/expected-version" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Production verification attempt $attempt/30: HTTP $status; waiting for expected release."
+            sleep 5
+          done
+          echo 'Production did not serve the expected release within the verification window.' >&2
+          exit 1

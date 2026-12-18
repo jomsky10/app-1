@@ -17,18 +17,24 @@ The homepage displays the release from `VERSION` and the Git commit revision;
    unverified candidate. A successful hook response means deployment started;
    the workflow also requires the expected version and full revision to be served.
 4. Dispatch **Promote verified staging digest** on `main` with that exact
-   `sha256:...` digest. The workflow checks that staging still points to it,
-   retags the existing manifest as `:production` and checks digest equality.
-   It does not rebuild the image.
-5. Coordinate production deployment and verify the same release and digest.
+    `sha256:...` digest. The workflow checks that staging still points to it,
+    reads the release metadata from that exact image, checks its commit tag
+    and the public staging endpoint, then retags the existing manifest as
+    `:production` and checks digest equality. It does not rebuild the image.
+5. The promotion workflow calls the native production hook and verifies the
+   same version and full revision at `https://novuscloud.cv/version.txt`.
+   Confirm the running production image digest with infrastructure.
 
 Both workflows use GitHub-hosted runners; there is no local build step.
 GHCR publishing uses the repository's built-in `GITHUB_TOKEN`. Ensure the
 repository has package write access and infrastructure has package pull access.
-The staging workflow requires the repository secret `STAGING_DEPLOY_HOOK`.
-It expects HTTP 202 and a JSON response confirming the staging application and
-deployment job. It never follows redirects or retries the hook POST, and never
-prints the hook URL or response body. Publication and verification share the
+The staging workflow requires the repository secret `STAGING_DEPLOY_HOOK`;
+manual promotion requires `PRODUCTION_DEPLOY_HOOK`. Both expect HTTP 202 and
+a JSON response confirming the respective application and deployment job.
+Neither follows redirects or retries the hook POST, nor prints the hook URL
+or response body. Publication and verification share the
 release concurrency group with manual production promotion. GitHub may replace
-an older pending run with a newer pending run. Production deployment remains
-manual. The image targets Linux amd64 (the standard Ubuntu runner architecture).
+an older pending run with a newer pending run. Production deployment requires
+manual promotion dispatch. A failed hook or verification after retagging does
+not automatically roll back the production tag; investigate before retrying.
+The image targets Linux amd64 (the standard Ubuntu runner architecture).
