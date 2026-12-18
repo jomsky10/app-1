@@ -2,6 +2,8 @@ name: Build, test and publish staging
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
 
@@ -18,7 +20,7 @@ jobs:
       contents: read
       packages: write
     concurrency:
-      group: app-1-${{ github.event_name == 'workflow_dispatch' && 'release' || github.ref }}
+      group: app-1-${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'release' || github.ref }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v6
@@ -39,7 +41,7 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:8080/version.txt -o /tmp/app-version
           printf 'version=%s\nrevision=%s\n' "$(cat VERSION)" "$GITHUB_SHA" | diff - /tmp/app-version
       - name: Publish tested image to staging
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -51,3 +53,50 @@ jobs:
           digest=$(sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p' /tmp/staging-push)
           test -n "$digest"
           printf 'Staging candidate: `%s@%s`\n' "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Trigger ServerOS staging deployment
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          DEPLOY_HOOK: ${{ secrets.STAGING_DEPLOY_HOOK }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEPLOY_HOOK" =~ ^https://deploy\.jomar\.dev/api/hooks/deploy/dh_[A-Za-z0-9]{40}$ ]]; then
+            echo '::error::Staging deploy hook is missing or invalid.'
+            exit 1
+          fi
+          response=$(mktemp)
+          trap 'rm -f "$response"' EXIT
+          if ! status=$(curl --silent --proto '=https' --request POST \
+            --header 'Accept: application/json' --connect-timeout 10 --max-time 30 \
+            --output "$response" --write-out '%{http_code}' --url "$DEPLOY_HOOK"); then
+            echo '::error::ServerOS hook request failed; deployment state may be unknown.'
+            exit 1
+          fi
+          if [[ "$status" != 202 ]]; then
+            echo "::error::ServerOS hook returned HTTP $status (expected 202)."
+            exit 1
+          fi
+          if ! jq -e '.deployed == true and .app == "release-demo-staging" and (.jobId | type == "string" and length > 0) and (.waiting | type == "boolean")' "$response" >/dev/null 2>&1; then
+            echo '::error::ServerOS did not confirm a trackable staging deployment.'
+            exit 1
+          fi
+          echo 'ServerOS accepted the staging deployment.'
+      - name: Verify deployed staging release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          printf 'version=%s\nrevision=%s\n' "$(cat VERSION)" "$GITHUB_SHA" > /tmp/expected-version
+          for attempt in {1..30}; do
+            status=$(curl --silent --proto '=https' --connect-timeout 3 --max-time 5 \
+              --header 'Cache-Control: no-cache, no-store' \
+              --output /tmp/staging-version --write-out '%{http_code}' \
+              "https://staging-demo.jomar.dev/version.txt?verify=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${attempt}" ) || status=000
+            if [[ "$status" == 200 ]] && cmp -s /tmp/expected-version /tmp/staging-version; then
+              printf 'Verified staging version %s, revision `%s`.\n' "$(cat VERSION)" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Staging verification attempt $attempt/30: HTTP $status; waiting for expected release."
+            sleep 5
+          done
+          echo 'Staging did not serve the expected release within the verification window.' >&2
+          exit 1
