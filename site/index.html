@@ -16,6 +16,11 @@
     .release strong { color: #79e6c5; font-size: 1.4rem; }
     code { color: #b9c9dc; font-size: .85rem; }
     a { color: #79e6c5; }
+    .feature { margin-top: 24px; padding: 20px; border: 1px solid #41796e; border-radius: 16px; background: #173530; }
+    .feature h2 { margin: 12px 0 0; font-size: 1.2rem; }
+    .feature p { margin-bottom: 0; }
+    .badge { display: inline-block; padding: 5px 10px; border-radius: 999px; background: #79e6c5; color: #102b25; font-size: .75rem; font-weight: 700; }
+    .feature ol { display: grid; gap: 8px; padding-left: 24px; color: #edf4ff; line-height: 1.5; }
   </style>
 </head>
 <body>
@@ -27,6 +32,17 @@
       <strong>Release __VERSION__</strong>
       <p>Source revision<br><code>__REVISION__</code></p>
       <a href="/version.txt">View release metadata</a>
+    </section>
+    <section class="feature" aria-labelledby="whats-new">
+      <span class="badge">NEW IN 1.0.1</span>
+      <h2 id="whats-new">Release verification guide</h2>
+      <p>Use this checklist to confirm the right release is running in your environment.</p>
+      <ol>
+        <li>Confirm the release version above.</li>
+        <li>Match the source revision with the release candidate.</li>
+        <li>Compare the running image digest with the approved staging digest.</li>
+      </ol>
+      <p><a href="/version.txt">Open machine-readable release metadata →</a></p>
     </section>
   </main>
 </body>

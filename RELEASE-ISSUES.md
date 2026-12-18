@@ -9,8 +9,9 @@ outstanding operator action here. Never include credentials or hook URLs.
 | --- | --- | --- |
 | Git commit failed: author identity unknown | Configured repository-local name and email from the existing commit author. | Resolved; commit `1f7a29d` created. |
 | HTTPS push failed: no GitHub credentials available | Used a temporary personal access token through the private secret prompt, with repository contents and workflows write access. No token persisted in Git configuration. | Resolved; `1f7a29d` pushed to `main`. |
-| GitHub Actions warned that `actions/checkout@v4` targets deprecated Node.js 20 | Updated checkout to `v6`, whose action metadata specifies Node.js 24. | Local fix; pending commit, push and fresh runner validation. |
-| Staging smoke test failed with curl exit 56, connection reset by peer | Likely NGINX startup race; original retry handled connection refusals but not resets. Added bounded retries for all errors and container log output before cleanup. | Local fix; underlying cause and fix effectiveness pending fresh runner validation. |
+| GitHub Actions warned that `actions/checkout@v4` targets deprecated Node.js 20 | Updated checkout to `v6`, whose action metadata specifies Node.js 24. | Resolved; operator confirmed fresh run passed on `ed32fe7`. |
+| Staging smoke test failed with curl exit 56, connection reset by peer | Likely NGINX startup race; original retry handled connection refusals but not resets. Added bounded retries for all errors and container log output before cleanup. | Resolved in fresh run on `ed32fe7`, per operator; root cause remains inferred. |
+| Push of `ed32fe7` failed with invalid credentials | Reauthenticated with a replacement token through the private secret prompt. | Resolved; commit pushed to `main`. |
 
 The reported runner log shows a container was started and the first HTTP
 request failed. The failed run did not reach GHCR publishing. YAML parsing,
@@ -19,9 +20,8 @@ No local image builds were performed.
 
 ## Outstanding release verification
 
-- Commit and push fixes after operator approval, then dispatch a new staging
-  workflow from `main` (rerunning the old run uses its original revision).
-- Confirm smoke tests pass and record the published staging digest.
+- Operator confirmed the fresh staging workflow completed without errors.
+- Record the published staging digest from the workflow summary.
 - If smoke tests still fail, inspect the newly captured NGINX logs.
 - Verify the deployed staging homepage, `/version.txt`, and running image
   digest before manually promoting that exact digest to `:production`.
