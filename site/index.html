@@ -21,6 +21,13 @@
     .feature p { margin-bottom: 0; }
     .badge { display: inline-block; padding: 5px 10px; border-radius: 999px; background: #79e6c5; color: #102b25; font-size: .75rem; font-weight: 700; }
     .feature ol { display: grid; gap: 8px; padding-left: 24px; color: #edf4ff; line-height: 1.5; }
+    .journey { margin-top: 24px; padding: 20px; border: 1px solid #657ac4; border-radius: 16px; background: #222d50; }
+    .journey .badge { background: #c2caff; color: #222d50; }
+    .journey h2 { font-size: 1.2rem; margin: 12px 0; }
+    .journey ol { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+    .journey li { padding: 14px; background: #182435; border-radius: 10px; }
+    .journey li span { display: block; color: #c2caff; font-size: .8rem; margin-bottom: 6px; }
+    .journey li strong { display: block; }
   </style>
 </head>
 <body>
@@ -34,7 +41,7 @@
       <a href="/version.txt">View release metadata</a>
     </section>
     <section class="feature" aria-labelledby="whats-new">
-      <span class="badge">NEW IN 1.0.1</span>
+      <span class="badge">INTRODUCED IN 1.0.1</span>
       <h2 id="whats-new">Release verification guide</h2>
       <p>Use this checklist to confirm the right release is running in your environment.</p>
       <ol>
@@ -43,6 +50,18 @@
         <li>Compare the running image digest with the approved staging digest.</li>
       </ol>
       <p><a href="/version.txt">Open machine-readable release metadata →</a></p>
+    </section>
+    <section class="journey" aria-labelledby="release-journey">
+      <span class="badge">NEW IN 1.0.2</span>
+      <h2 id="release-journey">The release journey</h2>
+      <p>Follow the path of a single image from source to production.</p>
+      <ol>
+        <li><span>01 · GitHub Actions</span><strong>Build &amp; test</strong></li>
+        <li><span>02 · ServerOS</span><strong>Verify staging</strong></li>
+        <li><span>03 · Operator</span><strong>Promote digest</strong></li>
+        <li><span>04 · ServerOS</span><strong>Verify production</strong></li>
+      </ol>
+      <p>One artifact, two environments. This guide describes the release process, not live deployment status.</p>
     </section>
   </main>
 </body>
