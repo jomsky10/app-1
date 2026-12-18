@@ -1,0 +1,38 @@
+name: Promote verified staging digest
+
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: 'Verified staging digest (sha256:...)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: app-1-release
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/jomsky10/app-1
+      DIGEST: ${{ inputs.digest }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Promote exact manifest
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          staging=$(docker buildx imagetools inspect "$IMAGE:staging" --format '{{json .Manifest}}' | jq -r .digest)
+          test "$staging" = "$DIGEST"
+          docker buildx imagetools create --prefer-index=false --tag "$IMAGE:production" "$IMAGE@$DIGEST"
+          production=$(docker buildx imagetools inspect "$IMAGE:production" --format '{{json .Manifest}}' | jq -r .digest)
+          test "$production" = "$DIGEST"
+          printf 'Promoted `%s@%s` to production.\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
